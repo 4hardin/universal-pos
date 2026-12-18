@@ -1,0 +1,6 @@
+{
+  "identifier": "register",
+  "description": "Only the packaged register has access to application commands.",
+  "windows": ["main"],
+  "permissions": []
+}

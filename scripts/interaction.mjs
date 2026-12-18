@@ -1,0 +1,85 @@
+import {withRegister} from './window.mjs';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+
+await withRegister(async page => {
+  const ready=()=>page.waitForSelector('#root:not(.busy)');
+  const field=name=>page.locator('[name="'+name+'"]');
+  const click=async(name,key)=>{
+    await page.locator('[data-act="'+name+'"]'+(key ? '[data-key="'+key+'"]':'')).first().click();
+    await ready();
+  };
+  const invoke=(action,data={})=>page.evaluate(([action,data])=>window.__TAURI__.core.invoke('request',{action,data}),[action,data]);
+  await page.setViewportSize({width:860,height:610});
+  await page.waitForSelector('form[data-form=wizard]');
+  await field('business').fill('Orchid Market');
+  await field('locale').selectOption('ar');
+  await ready();
+  await page.waitForFunction(()=>document.querySelector('[name=business]').value==='Orchid Market');
+  await invoke('setup',{username:'owner',password:randomUUID(),display_name:'Amina',business:'Orchid Market',code:'USD',symbol:'$',decimals:2,language:'en'});
+  for(let i=0;i<15;i++){
+    await invoke('record_save',{kind:'item',data:{name:{en:'Coffee '+i,ar:'قهوة '+i},prices:{USD:350},barcode:'5201234567'+String(i).padStart(2,'0'),sku:'ITEM-'+i}});
+  }
+  await page.reload();
+  await page.waitForSelector('.workspace');
+  await ready();
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForSelector('html[data-theme=dark]');
+  await click('theme');
+  await page.waitForSelector('html[data-theme=light]');
+  await click('preferences');
+  await field('theme').selectOption('system');
+  await page.locator('dialog [type=submit]').click();
+  await ready();
+  await page.waitForSelector('html[data-theme=dark]');
+  await field('locale').selectOption('ar');
+  await ready();
+  await click('navigate','pos');
+  const scan=page.locator('#scan');
+  const grid=page.locator('.products-scroll');
+  await grid.evaluate(el=>el.scrollTop=160);
+  const original=await grid.evaluate(el=>el.scrollTop);
+  assert(original>0);
+  await page.locator('.product').nth(2).evaluate(el=>el.click());
+  await ready();
+  assert.equal(await grid.evaluate(el=>el.scrollTop),original);
+  await page.keyboard.press('F2');
+  await scan.fill('قهوة 12');
+  await page.waitForFunction(()=>document.querySelectorAll('.product').length===1);
+  assert.match(await page.locator('.product').innerText(),/قهوة 12/);
+  await scan.fill('520123456707');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>document.querySelectorAll('.product').length===15);
+  await ready();
+  assert.equal(await scan.inputValue(),'');
+  assert.match(await page.locator('.cart-lines').innerText(),/قهوة 7/);
+  await page.keyboard.press('F8');
+  await page.waitForSelector('dialog[open] [name=tendered]');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('dialog[open]',{state:'detached'});
+  await page.keyboard.press('F4');
+  await ready();
+  await page.waitForSelector('.cart-lines .empty');
+  assert.equal((await invoke('sale',{id:1})).status,'held');
+  console.log('Small window, RTL typing, preferences, scanner, grid position and F2/F4/F8 passed');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const duration=()=>page.locator('.user-box').evaluate(e=>getComputedStyle(e).transitionDuration);
+  assert.equal(await duration(),'0s');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  assert.notEqual(await duration(),'0s');
+  await click('navigate','settings');
+  await click('tab','appearance');
+  await field('reduce_motion').check();
+  await page.locator('form[data-form=appearance] [type=submit]').click();
+  await ready();
+  await page.waitForSelector('html.still');
+  assert.equal(await duration(),'0s');
+  for(const screen of ['dashboard','pos','tables','reports','catalog','settings','orders','users','employees','attendance','payroll','audit']){
+    await click('navigate',screen);
+    const overflow=await page.locator('.content').evaluate(el=>el.scrollWidth-el.clientWidth);
+    assert(overflow<=1,screen+' overflows by '+overflow);
+  }
+  await page.keyboard.press('Control+l');
+  await page.waitForSelector('[data-form=unlock]');
+  console.log('Reduced motion, keyboard lock and all 12 screens at 860 × 610 passed');
+});

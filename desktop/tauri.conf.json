@@ -1,0 +1,48 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Universal POS",
+  "version": "0.1.0",
+  "identifier": "com.4hardin.universalpos",
+  "build": {
+    "beforeBuildCommand": "npm run ui",
+    "beforeDevCommand": "npm run ui -- -Dev",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Universal POS",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 860,
+        "minHeight": 610,
+        "resizable": true,
+        "center": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#eef1f7"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; font-src 'self'; img-src 'self' data: blob:; media-src blob: 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": ["register"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Universal POS",
+    "category": "Business",
+    "icon": ["icons/icon.ico"],
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "Arabic"],
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  }
+}

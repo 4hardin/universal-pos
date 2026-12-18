@@ -1,0 +1,18 @@
+{
+  "name": "universal-pos-build",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "ui": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ui.ps1",
+    "package": "tauri build --bundles nsis",
+    "start": "tauri dev --no-watch"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "5.3.1",
+    "@fontsource-variable/noto-sans-arabic": "5.3.1",
+    "@tauri-apps/cli": "2.13.1",
+    "axe-core": "4.14.1",
+    "lucide-static": "1.94.0",
+    "playwright-core": "1.66.0"
+  }
+}
