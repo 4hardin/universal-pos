@@ -18,7 +18,7 @@ await withRegister(async page=>{
   const seconds=(Date.now()-start)/1000;
   assert(seconds>=54);
   assert.equal(await page.locator('.workspace').count(),0);
-  assert.equal(await call('config').then(()=>false,e=>e==='locked'),true);
+  await assert.rejects(call('config'), /(?:^|: )locked$/);
   await page.locator('[name=secret]').fill(secret);
   await page.waitForSelector('.cart-line');
   console.log('Idle lock after '+seconds.toFixed(1)+' seconds, native denial and cart recovery passed');
