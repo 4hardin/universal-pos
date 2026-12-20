@@ -165,13 +165,25 @@ async fn check_snapshot(dir: &Path) -> Result<()> {
     .await?;
     check(!missing_ref && owner && version, INVALID)?;
     let images = dir.join("images");
+    // Backups made before account photos are checked again after migration.
+    let has_photos: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='photo')",
+    )
+    .fetch_one(&mut conn)
+    .await?;
+    let user_photos = if has_photos {
+        "UNION ALL SELECT photo FROM users"
+    } else {
+        ""
+    };
     let mut offset = 0;
     loop {
-        let keys:Vec<String>=sqlx::query_scalar("SELECT key FROM (
+        let keys:Vec<String>=sqlx::query_scalar(&format!("SELECT key FROM (
             SELECT json_extract(value,'$.logo') AS key FROM settings WHERE key='profile'
             UNION ALL SELECT json_extract(data,'$.photo') FROM records WHERE kind='employee'
             UNION ALL SELECT photo.value FROM records r,json_each(r.data,'$.photos') photo WHERE r.kind='item'
-        ) WHERE key IS NOT NULL AND key<>'' LIMIT 500 OFFSET ?").bind(offset).fetch_all(&mut conn).await?;
+            {user_photos}
+        ) WHERE key IS NOT NULL AND key<>'' LIMIT 500 OFFSET ?")).bind(offset).fetch_all(&mut conn).await?;
         for key in &keys {
             check(
                 photos::valid_key(key)
@@ -343,7 +355,7 @@ impl Register {
                 actor,
                 "restore",
                 id,
-                json!({"safety":safety,"requested_by":me.username}),
+                json!({"safety":safety,"requested_by":me.display_name}),
                 id,
             )
             .await?;

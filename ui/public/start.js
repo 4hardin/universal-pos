@@ -16,8 +16,33 @@ document.addEventListener('input',event=>{
   }
 });
 
+document.addEventListener('click', event => {
+  const key = event.target.closest('.pin-pad [data-digit]');
+  if (!key || document.querySelector('#root.busy')) return;
+  const field = key.form.elements.secret;
+  const digit = key.dataset.digit;
+  if (digit === 'clear') field.value = '';
+  else if (digit === 'erase') field.value = field.value.slice(0,-1);
+  else if (field.value.length < field.maxLength) field.value += digit;
+  field.focus({preventScroll:true});
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+});
+
+document.addEventListener('input', event => {
+  const field = event.target;
+  if (!event.isComposing && field.matches('.signin-form [name=secret][maxlength="4"]') &&
+      /^[0-9٠-٩۰-۹]{4}$/.test(field.value)) field.form.requestSubmit();
+});
+
 window.invokeRegister = async (action, input) => {
   const data = JSON.parse(input);
+  if (action === 'login' || action === 'unlock') {
+    const secret = document.querySelector('.signin-form [name=secret]');
+    if (secret) {
+      secret.value = '';
+      secret.focus({preventScroll:true});
+    }
+  }
   const result = await window.__TAURI__.core.invoke('request', {action,data});
   return JSON.stringify(result);
 };

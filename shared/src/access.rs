@@ -20,6 +20,10 @@ pub const PERMISSIONS: &[&str] = &[
     "backup",
 ];
 
+pub fn restaurant_permission(name: &str) -> bool {
+    matches!(name, "tables" | "transfers" | "moves")
+}
+
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
@@ -42,6 +46,7 @@ pub struct Role {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Actor {
     pub id: i64,
+    #[serde(skip)]
     pub username: String,
     pub display_name: String,
     pub language: String,
@@ -49,7 +54,8 @@ pub struct Actor {
     pub role: Role,
     pub limits: Limits,
     pub enabled: bool,
-    pub has_pin: bool,
+    pub photo: String,
+    pub has_password: bool,
 }
 impl Actor {
     pub fn can(&self, permission: &str) -> bool {
@@ -61,13 +67,12 @@ impl Actor {
 pub struct UserEdit {
     #[serde(default)]
     pub id: i64,
-    pub username: String,
+    #[serde(default)]
+    pub photo: Option<String>,
     pub display_name: String,
     pub role_id: i64,
     pub language: String,
     pub theme: String,
-    #[serde(default)]
-    pub password: String,
     #[serde(default)]
     pub pin: Option<String>,
     #[serde(default)]
@@ -77,11 +82,9 @@ pub struct UserEdit {
 
 #[derive(Deserialize)]
 pub struct Setup {
-    pub username: String,
     pub display_name: String,
-    pub password: String,
-    #[serde(default)]
-    pub pin: Option<String>,
+    pub pin: String,
+    pub business_mode: String,
     pub language: String,
     pub business: String,
     pub code: String,
@@ -93,4 +96,19 @@ pub struct Setup {
     pub item: String,
     #[serde(default)]
     pub price: i64,
+}
+
+pub fn pin_digits(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            '٠'..='٩' => (b'0' + (c as u32 - 0x660) as u8) as char,
+            '۰'..='۹' => (b'0' + (c as u32 - 0x6f0) as u8) as char,
+            _ => c,
+        })
+        .collect()
+}
+
+pub fn valid_pin(pin: &str) -> bool {
+    pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit())
 }

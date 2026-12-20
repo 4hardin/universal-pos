@@ -1,12 +1,17 @@
 use crate::{UiResult, bridge::invoke, controls::*, model::*};
 use leptos::prelude::*;
 use maud::{Markup, html};
-use pos_shared::PERMISSIONS;
+use pos_shared::{PERMISSIONS, restaurant_permission};
 use serde_json::{Value, json};
+
+fn roles(m: &Model, selected: i64) -> impl Iterator<Item = &Value> {
+    array(&m.data["roles"])
+        .iter()
+        .filter(move |role| !m.retail() || role["name"] != "waiter" || role["id"] == selected)
+}
 
 pub fn access(m: &Model) -> Markup {
     let current = m.tab("users_list");
-    let roles = array(&m.data["roles"]);
     html! {div class="page-stack"{
         div class="toolbar"{
             (tabs(m,&[("users_list","users_list"),("roles","roles")],current))
@@ -15,15 +20,15 @@ pub fn access(m: &Model) -> Markup {
         div class="card list-card"{
             @if current=="roles"{
                 div class="scroll-table"{table{
-                    thead{tr{th{(m.t("permissions"))}@for role in roles{
+                    thead{tr{th{(m.t("permissions"))}@for role in roles(m,0){
                         th{button class="ghost" data-act="role_edit" data-key=(number(&role["id"])) disabled[role["owner"]==true]{
                             (m.t(text(&role["name"]))) @if role["owner"]!=true{(icon("pencil"))}
                         }}
                     }}}
                     tbody{
-                        @for &permission in PERMISSIONS{
+                        @for &permission in PERMISSIONS.iter().filter(|p| !m.retail() || !restaurant_permission(p)){
                             tr{td{(m.t(permission))}
-                                @for role in roles{
+                                @for role in roles(m,0){
                                     td class="center"{@if role["owner"]==true||array(&role["permissions"]).iter().any(|v|v==permission){
                                         span class="success"{(icon("check"))}
                                     }@else{"–"}}
@@ -35,7 +40,7 @@ pub fn access(m: &Model) -> Markup {
             }@else{
                 @for user in array(&m.data["users"]){
                     div class="list-row"{
-                        div{strong dir="auto"{(text(&user["display_name"]))}small{(text(&user["username"]))}}
+                        div class="inline"{(thumb(&user["photo"],"user-round"))strong dir="auto"{(text(&user["display_name"]))}}
                         div class="tools"{
                             span{(m.t(text(&user["role"]["name"])))} (badge(m,user["enabled"]==true))
                             (action("user_edit",number(&user["id"]),&m.t("edit"),"pencil","ghost icon-only"))
@@ -82,7 +87,7 @@ pub fn dialog(m: &Model, d: &Value) -> Markup {
                 (field(m,"name","name","text",&r["name"],true))
                 h3{(m.t("permissions"))}
                 div class="grid"{
-                    @for &p in PERMISSIONS{
+                    @for &p in PERMISSIONS.iter().filter(|p| !m.retail() || !restaurant_permission(p)){
                         (check(m,p,p,array(&r["permissions"]).iter().any(|v|v==p)))
                     }
                 }
@@ -94,16 +99,18 @@ pub fn dialog(m: &Model, d: &Value) -> Markup {
                 (heading(m,&m.t("user")))
                 div class="grid"{
                     (field(m,"display_name","display_name","text",&r["display_name"],true))
-                    (field(m,"username","username","text",&r["username"],true))
                     (select("role_id",&m.t("role"),&if r["id"].is_number(){scalar(&r["role"]["id"])}else{"3".into()},
-                        &array(&m.data["roles"]).iter().map(|v|(scalar(&v["id"]),m.t(text(&v["name"])))).collect::<Vec<_>>(),true))
+                        &roles(m,number(&r["role"]["id"])).map(|v|(scalar(&v["id"]),m.t(text(&v["name"])))).collect::<Vec<_>>(),true))
                     (select("language",&m.t("language"),r["language"].as_str().unwrap_or(text(&m.config["language"])),&languages(m),true))
                     (choices(m,"theme","theme",&r["theme"],&["system","light","dark"]))
                     (check(m,"enabled","enabled",r["enabled"]!=false))
-                    (password(m,"password","password",if r.is_null(){"password_hint"}else{"keep_blank"},"new-password",r.is_null()))
-                    (password(m,"pin","pin","pin_hint","new-password",false))
                 }
-                @if r["has_pin"]==true{(check(m,"remove_pin","remove_pin",false))}
+                div class="grid"{
+                    (crate::entry::pin_field(m,"pin","pin",r.is_null()))
+                    (crate::entry::pin_field(m,"confirm","confirm_pin",r.is_null()))
+                }
+                @if r["has_password"]==true{small{(m.t("replace_password"))}}
+                (uploader(m,"user","user_photo",&r["photo"]))
                 h3{(m.t("limits"))" · "(text(&m.base()["code"]))}
                 div class="grid"{
                     @for (name,scale) in [("discount_bps",2),("refund",m.decimals()),("daily_cash",m.decimals()),("daily_voids",0)]{
@@ -150,14 +157,8 @@ pub async fn process(ui: Ui, action: &str, key: &str, f: Value) -> UiResult {
                     limits[name] = json!(parse(&f[name], scale)?);
                 }
             }
-            let pin = if f["remove_pin"] == true {
-                json!("")
-            } else if text(&f["pin"]).is_empty() {
-                Value::Null
-            } else {
-                f["pin"].clone()
-            };
-            json!({"id":uid,"username":f["username"],"display_name":f["display_name"],"password":f["password"],
+            let pin = crate::entry::confirmed_pin(&f, uid == 0)?;
+            json!({"id":uid,"display_name":f["display_name"],"photo":text(&crate::catalog::photos(&f)[0]),
                 "pin":pin,"role_id":number(&f["role_id"]),"language":f["language"],"theme":f["theme"],
                 "enabled":f["enabled"],"limits":limits})
         };

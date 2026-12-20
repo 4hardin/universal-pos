@@ -37,7 +37,7 @@ pub(super) async fn run(c: &mut SqliteConnection, me: &Actor, data: &Value) -> R
             {
                 require(me, "moves")?;
             }
-            destination(c, &draft).await?;
+            destination(c, &draft, false).await?;
             if draft.table_id.is_some() {
                 draft.number = None;
             } else if draft.number.is_none() {
@@ -95,7 +95,7 @@ pub(super) async fn run(c: &mut SqliteConnection, me: &Actor, data: &Value) -> R
                 lines: right,
                 ..draft.clone()
             };
-            destination(c, &split).await?;
+            destination(c, &split, false).await?;
             let original_bill = calculate(&draft).map_err(Error::Code)?;
             let new_bill = calculate(&split).map_err(Error::Code)?;
             check(

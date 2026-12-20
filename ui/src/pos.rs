@@ -161,7 +161,7 @@ pub fn ticket(m: &Model) -> Markup {
     let bill = calculate(&m.cart).unwrap_or_default();
     let cart = &m.cart;
     let has_items = !cart.lines.is_empty();
-    let dine = m.find(cart.order_type)["data"]["service"] == "dine_in";
+    let dine = !m.retail() && m.find(cart.order_type)["data"]["service"] == "dine_in";
     let currencies = m
         .records("currency")
         .filter(|r| r["data"]["active"] == true)
@@ -176,13 +176,13 @@ pub fn ticket(m: &Model) -> Markup {
             }
         }
         @if !cart.customer.is_empty(){small dir="auto"{(&cart.customer)}}
-        @if cart.id==0{
+        @if cart.id==0 && (!m.retail() || currencies.len()>1){
             div class="order-kind"{
-                (select("order_kind",&m.t("order_type"),&cart.order_type.to_string(),&enabled_options(m,"order_type"),true))
+                @if !m.retail(){(select("order_kind",&m.t("order_type"),&cart.order_type.to_string(),&enabled_options(m,"order_type"),true))}
                 @if currencies.len()>1{(select("sale_currency",&m.t("currency"),&cart.currency.to_string(),&currencies,true))}
             }
             @if dine{(select("sale_table",&m.t("table"),&cart.table_id.unwrap_or_default().to_string(),&table_options(m,cart.table_id),true))}
-        }@else{
+        }@else if !m.retail(){
             div class="inline"{
                 span class="badge accent"{(m.label(&json!(cart.order_type)))}
                 @if let Some(table)=cart.table_id{strong{(m.label(&json!(table)))}}
@@ -224,7 +224,7 @@ pub fn ticket(m: &Model) -> Markup {
             @if m.saved_status!="open"{
                 button disabled[!has_items] type="button" data-act="hold" class="soft"{(icon("pause"))(m.t("hold"))}
             }
-            @if dine || cart.id>0{
+            @if !m.retail() && (dine || cart.id>0){
                 button disabled[!has_items] type="button" data-act="send_order" class="soft"{(icon("send"))(m.t("send"))}
             }
             button disabled[!has_items] type="button" data-act="pay" class="primary"{(icon("credit-card"))(m.t("pay"))}
@@ -311,7 +311,7 @@ pub fn dialog(m: &Model, d: &Value) -> Markup {
         "shortcuts" => html! {
             (heading(m,&m.t("shortcuts")))
             @for (key,label) in [("F2","search"),("F4","hold"),("F6","send_order"),("F8","pay"),("Ctrl + L","lock"),("Esc","close")]{
-                div class="list-row"{span{(m.t(label))}kbd dir="ltr"{(key)}}
+                @if key!="F6" || !m.retail(){div class="list-row"{span{(m.t(label))}kbd dir="ltr"{(key)}}}
             }
         },
         _ => payment::view(m, d),
@@ -571,6 +571,7 @@ pub async fn process(ui: Ui, action: &str, key: &str, data: Value) -> UiResult {
             });
             crate::refresh(ui).await?;
         }
+        "send_order" if ui.model.with_untracked(Model::retail) => return Ok(()),
         "hold" | "send_order" => {
             submit(
                 ui,

@@ -250,6 +250,10 @@ async fn summary(
 pub(crate) async fn report(c: &mut SqliteConnection, me: &Actor, data: Value) -> Result<Value> {
     require(me, "reports")?;
     let mut filters: Filters = serde_json::from_value(data)?;
+    let retail = retail_mode(c).await?;
+    if retail {
+        filters.order_type = None;
+    }
     let (from, to) = period(&filters.from, &filters.to).map_err(Error::Code)?;
     filters.item_query = filters.item_query.trim().to_lowercase();
     check(valid_text(&filters.item_query, 140), "invalid")?;
@@ -269,8 +273,12 @@ pub(crate) async fn report(c: &mut SqliteConnection, me: &Actor, data: Value) ->
         .with_day(1)
         .and_then(|d| d.pred_opt())
         .ok_or(Error::Code("date_invalid"))?;
-    let selected = summary(c, &filters, from, to).await?.finish();
-    let comparison = summary(c, &filters, previous, end).await?.finish();
+    let mut selected = summary(c, &filters, from, to).await?.finish();
+    let mut comparison = summary(c, &filters, previous, end).await?.finish();
+    if retail {
+        selected["by_type"] = Value::Null;
+        comparison["by_type"] = Value::Null;
+    }
     let users = sqlx::query("SELECT id,display_name FROM users ORDER BY display_name")
         .fetch_all(c)
         .await?

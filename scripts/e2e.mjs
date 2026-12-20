@@ -1,6 +1,5 @@
 import {withRegister} from './window.mjs';
 import {readFileSync,existsSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 
 await withRegister(async(page,root)=>{
@@ -16,7 +15,6 @@ await withRegister(async(page,root)=>{
   const confirm=()=>click('dialog button[type=submit]');
   const invoke=(action,data={})=>page.evaluate(([action,data])=>window.__TAURI__.core.invoke('request',{action,data}),[action,data]);
   try {
-    const secret=randomUUID();
     await page.waitForSelector('.welcome-box');
     await field('locale').selectOption('ar');
     await page.waitForSelector('html[dir=rtl]');
@@ -24,13 +22,13 @@ await withRegister(async(page,root)=>{
     await page.waitForSelector('html[dir=ltr]');
     await field('preset').selectOption('USD');
     await wait();
+    await field('business_mode').selectOption('restaurant');
     await fill('business','Orchid Market');
     await submit();
     await fill('display_name','Amina');
-    await fill('username','owner');
-    await fill('password',secret);
-    await fill('confirm',secret);
+    assert.equal(await page.locator('[name=username],[name=password]').count(),0);
     await fill('pin','6184');
+    await fill('confirm','6184');
     await submit();
     await fill('item','Test tea');
     await fill('price','3.25');
@@ -38,8 +36,7 @@ await withRegister(async(page,root)=>{
     await submit();
     await page.waitForSelector('.workspace');
     await act('lock');
-    await fill('secret','6184');
-    await submit();
+    for(const digit of '6184')await click('[data-digit="'+digit+'"]');
     await page.waitForSelector('.workspace');
     await nav('pos');
     await act('add_item');

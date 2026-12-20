@@ -1,6 +1,5 @@
 import {withRegister} from './window.mjs';
 import {readFileSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 
 const axe=readFileSync('node_modules/axe-core/axe.min.js','utf8');
@@ -27,9 +26,9 @@ await withRegister(async page=>{
   await page.waitForSelector('.welcome-box');
   await page.evaluate(axe);
   await test('setup');
-  await page.evaluate(password=>window.__TAURI__.core.invoke('request',{action:'setup',
-    data:{username:'owner',display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',language:'en',decimals:2,item:'Tea',price:350,table:'Window',password}
-  }),randomUUID());
+  await page.evaluate(()=>window.__TAURI__.core.invoke('request',{action:'setup',
+    data:{business_mode:'restaurant',display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',language:'en',decimals:2,item:'Tea',price:350,table:'Window',pin:'1458'}
+  }));
   await page.reload();
   await page.waitForSelector('.workspace');
   await idle();

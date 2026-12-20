@@ -4,9 +4,20 @@ use maud::{Markup, html};
 use serde_json::{Value, json};
 
 pub fn orders(m: &Model) -> Markup {
+    let mut statuses = vec![
+        ("all", "all"),
+        ("open", "open"),
+        ("held", "held"),
+        ("paid", "paid"),
+        ("refunded", "refunded"),
+        ("void", "voided"),
+    ];
+    if m.retail() {
+        statuses.retain(|(key, _)| *key != "open");
+    }
     html! {div class="page-stack"{
         div class="toolbar"{
-            (tabs(m,&[("all","all"),("open","open"),("held","held"),("paid","paid"),("refunded","refunded"),("void","voided")],m.tab("all")))
+            (tabs(m,&statuses,m.tab("all")))
             (action("navigate","pos",&m.t("new_order"),"plus","primary"))
         }
         div class="card list-card"{
@@ -18,7 +29,7 @@ pub fn orders(m: &Model) -> Markup {
             }
             @if m.items().is_empty(){(empty(&m.t("no_orders"),"","receipt-text",html!{}))}
             @else{div class="scroll-table"{table{
-                thead{tr{@for key in ["order","when","order_type","user","total","status","actions"]{th{(m.t(key))}}}}
+                thead{tr{@for key in ["order","when","order_type","user","total","status","actions"]{@if key!="order_type" || !m.retail(){th{(m.t(key))}}}}}
                 tbody{
                     @for row in m.items(){
                         @let id=number(&row["id"]);
@@ -26,10 +37,12 @@ pub fn orders(m: &Model) -> Markup {
                         tr{
                             td{strong{"#"(m.locale.digits(id))}small dir="auto"{(text(&row["customer"]))}}
                             td{(m.timestamp(&row["created_at"]))}
-                            td{(m.label(&row["order_type"]))small{
-                                @if let Some(n)=row["number"].as_i64(){"#"(m.locale.digits(n))}
-                                @else{(m.label(&row["table_id"]))}
-                            }}
+                            @if !m.retail(){
+                                td{(m.label(&row["order_type"]))small{
+                                    @if let Some(n)=row["number"].as_i64(){"#"(m.locale.digits(n))}
+                                    @else{(m.label(&row["table_id"]))}
+                                }}
+                            }
                             td dir="auto"{(text(&row["operator"]))}
                             td class="num"{(m.locale.money(number(&row["total"])-number(&row["refunded"]),&row["currency"]))}
                             td{span class=(if active{"badge accent"}else if row["status"]=="paid"{"badge good"}else{"badge"}){
@@ -38,7 +51,7 @@ pub fn orders(m: &Model) -> Markup {
                             td{div class="tools"{
                                 @if active{
                                     (action("resume",id,&m.t("resume"),"shopping-cart","ghost icon-only"))
-                                    @if m.can("transfers")||m.can("moves"){(action("transfer",id,&m.t("transfer"),"arrow-left-right","ghost icon-only"))}
+                                    @if !m.retail() && (m.can("transfers")||m.can("moves")){(action("transfer",id,&m.t("transfer"),"arrow-left-right","ghost icon-only"))}
                                     @if m.can("voids"){(action("void_order",id,&m.t("void"),"circle-x","ghost icon-only danger"))}
                                 }@else if row["status"]=="paid" && m.can("refunds"){
                                     (action("refund_order",id,&m.t("refund_sale"),"rotate-ccw","ghost icon-only"))
@@ -123,8 +136,9 @@ pub fn dialog(m: &Model, d: &Value) -> Markup {
             "transfer"=>{(transfer(m,d))}
             "history"=>{
                 (heading(m,&m.t("history")))
-                @if array(&d["log"]["transfers"]).is_empty() && array(&d["log"]["adjustments"]).is_empty(){(empty(&m.t("no_records"),"","history",html!{}))}
-                @for row in array(&d["log"]["transfers"]){
+                @let transfers = if m.retail(){&[][..]}else{array(&d["log"]["transfers"])};
+                @if transfers.is_empty() && array(&d["log"]["adjustments"]).is_empty(){(empty(&m.t("no_records"),"","history",html!{}))}
+                @for row in transfers{
                     div class="list-row"{
                         div{strong{(m.t(text(&row["action"])))}small{(m.timestamp(&row["occurred"]))" · "(text(&row["actor"]))}}
                         div class="inline"{

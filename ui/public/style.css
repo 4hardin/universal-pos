@@ -103,8 +103,26 @@ small{display:block;font-size:.86rem}
 .steps .done b .icon{width:14px}.steps .current{color:var(--accent)}
 .entry-pane button.primary{min-block-size:50px;font-size:1.04rem;flex:1}
 .entry-pane .form-actions{margin-block-start:8px}
-.signin-form{min-block-size:360px;justify-content:center}
+.signin-form{min-block-size:360px;justify-content:center;gap:14px}
+.signin-form .thumb{border-radius:50%}
+.signin-form bdi{overflow-wrap:anywhere}
+.signin-form input[inputmode=numeric]{text-align:center;font-size:1.35rem;letter-spacing:.4em}
+.signin-form input::placeholder{font-size:1rem;letter-spacing:normal}
+.pin-pad,.account-list{display:grid;gap:12px}
+.pin-pad{grid-template-columns:repeat(3,1fr)}
+.pin-pad button{min-height:54px;font-size:1.3rem}
+.account-list{grid-template-columns:repeat(auto-fit,minmax(155px,1fr));max-height:56dvh;overflow:auto;padding:10px}
+.account-list button{flex-direction:column;min-height:106px;text-align:center;padding:12px}
+.account-list .thumb{width:55px;height:55px}
 .operator-name{font-size:1.12rem;font-weight:700}
+@media(max-height:850px){
+ .onboarding:has(.signin-form){padding-block:12px}
+}
+@media(max-height:680px){
+ .entry-pane:has(.signin-form){gap:8px;padding-block:10px}
+ .entry-pane form.signin-form,.pin-pad{gap:8px}
+ .pin-pad button{min-height:48px;padding-block:6px}
+}
 .loading{height:100dvh;display:grid;place-items:center}
 .notice:not(:empty){position:fixed;z-index:9;inset-block-end:26px;inset-inline-start:50%;transform:translateX(-50%);
   padding:15px 24px;background:var(--card);border-radius:16px;box-shadow:var(--lift);max-width:85vw;

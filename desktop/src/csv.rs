@@ -138,6 +138,9 @@ async fn report(
         "by_method",
         "by_type",
     ] {
+        if key == "by_type" && data["result"][key].is_null() {
+            continue;
+        }
         line(
             out,
             [locale.t(key), locale.t("quantity"), locale.t("amount")],

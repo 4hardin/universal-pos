@@ -28,7 +28,10 @@ pub async fn request(
         "checkout" => Ok(json!(checkout(c, me, serde_json::from_value(data)?).await?)),
         "sale" => Ok(json!(read(c, id(&data, "id")?).await?)),
         "orders" => list(c, &data).await,
-        "transfer" => transfer::run(c, me, &data).await,
+        "transfer" => {
+            check(!retail_mode(c).await?, "denied")?;
+            transfer::run(c, me, &data).await
+        }
         "history" => transfer::history(c, &data).await,
         "refund" | "void" => payment::adjust(c, me, action, &data).await,
         _ => Err(Error::Code("invalid")),
@@ -127,9 +130,12 @@ async fn list(c: &mut SqliteConnection, data: &Value) -> Result<Value> {
     Ok(json!({"rows":items,"more":rows.len()>limit as usize}))
 }
 
-async fn destination(c: &mut SqliteConnection, cart: &Cart) -> Result<()> {
+async fn destination(c: &mut SqliteConnection, cart: &Cart, retail: bool) -> Result<()> {
     let kind: OrderType = typed(c, "order_type", cart.order_type).await?;
-    check(kind.active, "order_type_invalid")?;
+    check(
+        kind.active && (kind.service == "retail") == retail,
+        "order_type_invalid",
+    )?;
     if kind.service == "dine_in" {
         let table_id = cart.table_id.ok_or(Error::Code("table_required"))?;
         let table: DiningTable = typed(c, "table", table_id).await?;
@@ -333,6 +339,8 @@ async fn checkout(c: &mut SqliteConnection, me: &Actor, input: Checkout) -> Resu
         payments,
     } = input;
     check(matches!(mode.as_str(), "held" | "open" | "paid"), "invalid")?;
+    let retail = retail_mode(c).await?;
+    check(!retail || mode != "open", "denied")?;
     check(
         cart.id >= 0
             && (8..=100).contains(&cart.token.len())
@@ -371,14 +379,14 @@ async fn checkout(c: &mut SqliteConnection, me: &Actor, input: Checkout) -> Resu
         }
         let currency: Currency = typed(c, "currency", cart.currency).await?;
         check(currency.active, "currency_invalid")?;
-        cart.number = if cart.table_id.is_none() {
+        cart.number = if !retail && cart.table_id.is_none() {
             Some(next_number(c).await?)
         } else {
             None
         };
         (None, currency)
     };
-    destination(c, &cart).await?;
+    destination(c, &cart, retail).await?;
     let bill = normalize(c, me, &mut cart, prior.as_ref(), &currency).await?;
     check(bill.totals.total == expected_total, "price_changed")?;
     if mode == "paid" {

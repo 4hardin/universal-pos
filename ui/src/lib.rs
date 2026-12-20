@@ -197,7 +197,7 @@ fn navigation(m: &Model) -> Markup {
                 ("attendance","clock","employees"),("payroll","wallet","payroll"),("reports","chart-column","reports"),
                 ("users","shield","users"),("audit","history","audit"),("settings","settings","settings")
             ]{
-                @if permission.is_empty() || m.can(permission) || (key=="tables" && m.can("tables")) || (key=="settings" && m.can("backup")){
+                @if (key!="tables" || !m.retail()) && (permission.is_empty() || m.can(permission) || (key=="tables" && m.can("tables")) || (key=="settings" && m.can("backup"))){
                     (action("navigate",key,&m.t(key),glyph,if key==m.page{"nav selected"}else{"nav"}))
                 }
             }
@@ -229,7 +229,7 @@ fn header(m: &Model) -> Markup {
 fn content(m: &Model) -> Markup {
     match m.page.as_str() {
         "catalog" => catalog::catalog(m),
-        "tables" => floor::floor(m),
+        "tables" if !m.retail() => floor::floor(m),
         "orders" => orders::orders(m),
         "employees" | "attendance" | "payroll" => hr::view(m),
         "dashboard" => reports::dashboard(m),
@@ -286,7 +286,16 @@ async fn handle_error(ui: Ui, error: String) {
 
 async fn process(ui: Ui, action: &str, key: &str, data: Value) -> UiResult {
     match action {
+        "choose_account" => {
+            ui.model
+                .update(|m| m.boot["selected_user"] = json!(key.parse::<i64>().ok()));
+            bridge::focus(".signin-form [name=secret]");
+        }
         "bootstrap" | "logout" | "unlock" | "login" | "lock" => {
+            let mut data = data;
+            if action == "login" {
+                data["user_id"] = json!(number(&data["user_id"]));
+            }
             let result = invoke(action, data).await?;
             ui.load(result);
             if ui.model.with_untracked(Model::signed_in) {
@@ -371,9 +380,8 @@ async fn process(ui: Ui, action: &str, key: &str, data: Value) -> UiResult {
         "new_record" | "edit_record" | "archive" | "delete_record" | "confirm_delete"
         | "record_save" | "rates" => catalog::process(ui, action, key, data).await?,
         "backup_create" | "restore" | "restore_confirm" | "profile_edit" | "profile" | "base"
-        | "language" | "policy" | "appearance" | "extra" | "language_edit" | "language_save" => {
-            settings::save(ui, action, key, data).await?
-        }
+        | "business_mode" | "language" | "policy" | "appearance" | "extra" | "language_edit"
+        | "language_save" => settings::save(ui, action, key, data).await?,
         "role_edit" | "user_edit" | "role_save" | "user_save" | "audit_detail" => {
             access::process(ui, action, key, data).await?
         }
@@ -398,9 +406,13 @@ async fn process(ui: Ui, action: &str, key: &str, data: Value) -> UiResult {
         "new_shift" | "correct" | "clock" | "shift" | "correction" | "pay_tab" | "compensation"
         | "salary" | "reward" | "pay_details" => hr::process(ui, action, key, data).await?,
         "close" => {
-            let paid=ui.modal.with_untracked(|d|d["type"]=="receipt" && d["paid_now"]==true);
+            let paid = ui
+                .modal
+                .with_untracked(|d| d["type"] == "receipt" && d["paid_now"] == true);
             ui.close();
-            if paid {refresh(ui).await?;}
+            if paid {
+                refresh(ui).await?;
+            }
         }
         _ => return Err("invalid".into()),
     }

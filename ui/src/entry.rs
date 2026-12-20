@@ -16,7 +16,6 @@ pub const PRESETS: [(&str, &str, u8); 7] = [
 
 pub fn entry(m: &Model) -> Markup {
     let setup = m.boot["configured"] != true;
-    let locked = m.boot["locked"] == true;
     let theme = if crate::bridge::dark_theme() {
         "light"
     } else {
@@ -56,25 +55,106 @@ pub fn entry(m: &Model) -> Markup {
                             }
                         }
                     } @else {
-                        form class="stack signin-form" data-form=(if locked{"unlock"}else{"login"}){
-                            div class="intro"{
-                                h1{(m.t(if locked{"locked_title"}else{"welcome"}))}
-                                p{(m.t(if locked{"unlock_intro"}else{"sign_in_intro"}))}
-                            }
-                            @if locked {
-                                div class="operator-name"{(icon("user-round")) bdi{(text(&m.boot["screen_name"]))}}
-                            } @else {
-                                label class="field"{span{(m.t("username"))}input name="username" required autocomplete="username" dir="auto";}
-                            }
-                            (password(m,"secret",if locked{"password_or_pin"}else{"password"},"","current-password",true))
-                            (submit(&m.t(if locked{"unlock"}else{"sign_in"}),if locked{"unlock"}else{"arrow-right"}))
-                            @if locked{(action("logout","",&m.t("switch_user"),"user","ghost"))}
-                        }
+                        (sign_in(m))
                     }
                 }
             }
         }
     }
+}
+
+fn sign_in(m: &Model) -> Markup {
+    let locked = m.boot["locked"] == true;
+    let accounts = array(&m.boot["accounts"]);
+    let selected = if accounts.len() == 1 {
+        accounts.first()
+    } else {
+        accounts
+            .iter()
+            .find(|user| user["id"] == m.boot["selected_user"])
+    };
+    html! {
+        @if let Some(user) = selected {
+            @let legacy = user["has_password"] == true;
+            form class="stack signin-form" data-form=(if locked{"unlock"}else{"login"}) {
+                input type="hidden" name="user_id" value=(number(&user["id"]));
+                h1 class="operator-name" {
+                    (thumb(&user["photo"],"user-round"))
+                    bdi{(text(&user["display_name"]))}
+                    @if locked{(icon("lock"))}
+                }
+                @if legacy {
+                    (password(m,"secret",if user["has_pin"]==true{"password_or_pin"}else{"password"},"","current-password",true))
+                } @else {
+                    (pin_field(m,"secret","pin",true))
+                }
+                @if user["has_pin"] == true {
+                    div class="pin-pad" dir="ltr" {
+                        @for n in [1,2,3,4,5,6,7,8,9] {
+                            button type="button" class="soft" data-digit=(n){(m.locale.digits(n))}
+                        }
+                        button type="button" class="ghost" data-digit="clear" aria-label=(m.t("clear")){(icon("x"))}
+                        button type="button" class="soft" data-digit="0"{(m.locale.digits(0))}
+                        button type="button" class="ghost" data-digit="erase" aria-label=(m.t("erase_digit")){"⌫"}
+                    }
+                }
+                (submit(&m.t(if locked{"unlock"}else{"sign_in"}),if locked{"unlock"}else{"arrow-right"}))
+                @if locked || accounts.len()>1 {
+                    (action(if locked{"logout"}else{"choose_account"},"",&m.t("switch_user"),"user-round","ghost"))
+                }
+            }
+        } @else {
+            div class="stack signin-form" {
+                div class="intro"{h1{(m.t("welcome"))}p{(m.t("choose_account"))}}
+                div class="account-list"{
+                    @for user in accounts {
+                        button class="soft" type="button" data-act="choose_account" data-key=(number(&user["id"])) {
+                            (thumb(&user["photo"],"user-round"))
+                            bdi{(text(&user["display_name"]))}
+                            @if accounts.iter().any(|other| other["id"] != user["id"] && other["display_name"] == user["display_name"]) {
+                                small{"#"(m.locale.digits(number(&user["id"])))}
+                            }
+                        }
+                    }
+                }
+                @if locked{(action("logout","",&m.t("switch_user"),"user-round","ghost"))}
+            }
+        }
+    }
+}
+
+pub fn pin_field(m: &Model, name: &str, label: &str, required: bool) -> Markup {
+    html! {
+        label class="field" {
+            span{(m.t(label))}
+            input name=(name) type="password" inputmode="numeric" dir="ltr" autocomplete="off"
+                required[required] minlength="4" maxlength="4" placeholder=(m.t(if required{"pin_hint"}else{"keep_blank"}));
+        }
+    }
+}
+
+pub fn confirmed_pin(form: &Value, required: bool) -> Result<Option<String>, String> {
+    let pin = pos_shared::pin_digits(text(&form["pin"]));
+    if pin != pos_shared::pin_digits(text(&form["confirm"])) {
+        return Err("pin_mismatch".into());
+    }
+    if !required && pin.is_empty() {
+        return Ok(None);
+    }
+    if !pos_shared::valid_pin(&pin) {
+        return Err("pin_length".into());
+    }
+    Ok(Some(pin))
+}
+
+pub fn business_mode(m: &Model, value: &Value) -> Markup {
+    choices(
+        m,
+        "business_mode",
+        "business_mode",
+        value,
+        &["retail", "restaurant"],
+    )
 }
 
 fn setup_step(m: &Model) -> Markup {
@@ -95,6 +175,7 @@ fn setup_step(m: &Model) -> Markup {
                         input name="business" dir="auto" value=(text(&w["business"])) placeholder=(m.t("business_hint")) required maxlength="140";
                     }
                 }
+                (business_mode(m,&w["business_mode"]))
                 (select("preset",&m.t("base_currency"),if other{"other"}else{text(&w["code"])},&currencies,true))
                 @if other{
                     div class="grid three"{
@@ -108,21 +189,15 @@ fn setup_step(m: &Model) -> Markup {
         }
         1 => html! {
             div class="intro"{h1{(m.t("create_owner"))}p{(m.t("create_intro"))}}
-            div class="grid"{
-                (field(m,"display_name","display_name","text",&w["display_name"],true))
-                (field(m,"username","username","text",&w["username"],true))
-            }
-            (password(m,"password","password","password_hint","new-password",true))
-            (password(m,"confirm","confirm_password","","new-password",true))
-            label class="field"{span{(m.t("pin"))" · "(m.t("optional"))}
-                input name="pin" type="password" inputmode="numeric" autocomplete="off" placeholder=(m.t("pin_hint")) maxlength="10";
-            }
+            (field(m,"display_name","display_name","text",&w["display_name"],true))
+            (pin_field(m,"pin","pin",true))
+            (pin_field(m,"confirm","confirm_pin",true))
         },
         _ => html! {
-            div class="intro"{h1{(m.t("first_item"))}p{(m.t("first_intro"))}}
+            div class="intro"{h1{(m.t("first_item"))}p{(m.t(if w["business_mode"]=="retail"{"first_retail_intro"}else{"first_intro"}))}}
             (field(m,"item","item_name","text",&w["item"],false))
             (field(m,"price","price","text",&w["price"],false))
-            (field(m,"table","table_name","text",&w["table"],false))
+            @if w["business_mode"]=="restaurant"{(field(m,"table","table_name","text",&w["table"],false))}
         },
     }
 }
@@ -135,23 +210,12 @@ pub fn merge_fields(dest: &mut Value, src: &Value) {
     }
 }
 
-pub fn step(ui: Ui, form: Value) -> Result<Option<Value>, String> {
+pub fn step(ui: Ui, mut form: Value) -> Result<Option<Value>, String> {
     let step = ui.model.with_untracked(|m| m.step);
     if step == 1 {
-        if form["password"] != form["confirm"] {
-            return Err("password_mismatch".into());
-        }
-        if text(&form["password"]).chars().count() < 8 {
-            return Err("password_length".into());
-        }
-        let pin = text(&form["pin"]);
-        if !pin.is_empty()
-            && (!(4..=10).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err("pin_length".into());
-        }
-        if text(&form["username"]).len() < 2 {
-            return Err("username_rules".into());
+        form["pin"] = json!(confirmed_pin(&form, true)?);
+        if let Some(fields) = form.as_object_mut() {
+            fields.remove("confirm");
         }
     }
     if step == 2 {

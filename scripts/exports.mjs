@@ -1,14 +1,13 @@
 import {withRegister} from './window.mjs';
 import {readFileSync,readdirSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 
 await withRegister(async(page,root)=>{
   await page.waitForSelector('.welcome-box');
-  await page.evaluate(async secret=>{
+  await page.evaluate(async ()=>{
     const call=(action,data={})=>window.__TAURI__.core.invoke('request',{action,data});
-    await call('setup',{username:'owner',password:secret,display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',decimals:2,language:'en'});
+    await call('setup',{business_mode:'retail',pin:'1458',display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',decimals:2,language:'en'});
     const cfg=await call('config');
     const today=window.registerClock(0).slice(0,10);
     for(let n=1;n<=61;n++){
@@ -21,7 +20,7 @@ await withRegister(async(page,root)=>{
       const sale={token:crypto.randomUUID(),currency:cfg.base,order_type:kind('order_type'),lines:[{item:item.id,quantity:1,price:n*100}]};
       await call('checkout',{cart:sale,expected_total:n*100,mode:'paid',payments:[{method:kind('method'),amount:n*100,tendered:n*100}]});
     }
-  },randomUUID());
+  });
   await page.reload();
   await page.waitForSelector('.workspace');
   await page.evaluate(()=>{
@@ -66,6 +65,8 @@ await withRegister(async(page,root)=>{
   const chart=await page.evaluate(()=>window.lastPrint);
   assert.equal(chart.products,35);
   assert.match(chart.text,/Product 1/);
+  assert.doesNotMatch(chart.text,/Sales by order type/);
+  assert.doesNotMatch(output('report','csv').toString(),/Sales by order type/);
   assert.match(output('report','csv').toString(),/Product 35/);
   assert.equal(output('report','pdf').subarray(0,4).toString(),'%PDF');
   console.log('Filter, full 35-item sales breakdown, CSV and PDF passed');

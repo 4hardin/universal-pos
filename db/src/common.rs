@@ -46,6 +46,10 @@ pub(crate) async fn get_setting<T: DeserializeOwned + Default>(
         .map_err(Into::into)
 }
 
+pub(crate) async fn retail_mode(c: &mut SqliteConnection) -> Result<bool> {
+    Ok(get_setting::<String>(c, "business_mode").await? == "retail")
+}
+
 pub(crate) async fn set_setting(
     c: &mut SqliteConnection,
     key: &str,

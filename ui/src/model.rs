@@ -21,7 +21,7 @@ impl Default for Model {
         Self {
             boot: Value::Null,
             locale: Locale::new("en", &Value::Null, &Value::Null),
-            wizard: json!({"code":"IQD","symbol":"د.ع","decimals":0,"language":"en"}),
+            wizard: json!({"code":"IQD","symbol":"د.ع","decimals":0,"language":"en","business_mode":"retail"}),
             step: 0,
             page: "dashboard".into(),
             data: Value::Null,
@@ -37,6 +37,9 @@ impl Default for Model {
 impl Model {
     pub fn signed_in(&self) -> bool {
         !self.boot["user"].is_null()
+    }
+    pub fn retail(&self) -> bool {
+        self.config["business_mode"] != "restaurant"
     }
     pub fn can(&self, permission: &str) -> bool {
         let role = &self.boot["user"]["role"];
@@ -143,6 +146,9 @@ impl Ui {
             m.boot = boot;
             m.apply_locale();
         });
+        if !self.model.with_untracked(Model::signed_in) {
+            bridge::focus(".signin-form [name=secret]");
+        }
     }
 }
 
@@ -162,6 +168,9 @@ impl Model {
             .unwrap_or(&Value::Null)
     }
     pub fn label(&self, id: &Value) -> String {
+        if number(id) > 0 && id == &self.config["retail_type"] {
+            return self.t("retail_sale");
+        }
         self.name(&self.find(number(id))["data"]["name"])
     }
     pub fn base(&self) -> &Value {

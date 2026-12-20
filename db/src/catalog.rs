@@ -120,7 +120,27 @@ pub(crate) async fn base(c: &mut SqliteConnection) -> Result<Currency> {
     typed(c, "currency", id).await
 }
 
+async fn prepare_mode(c: &mut SqliteConnection, actor: i64, mode: &str) -> Result<()> {
+    check(matches!(mode, "retail" | "restaurant"), "invalid")?;
+    if mode == "retail" && get_setting::<i64>(c, "retail_type").await? == 0 {
+        // Give retail sales a stable identity independent of editable restaurant services.
+        let sale = OrderType {
+            name: Label::new(
+                &pos_i18n::bundled("en")["retail_sale"],
+                &pos_i18n::bundled("ar")["retail_sale"],
+            ),
+            service: "retail".into(),
+            active: true,
+        };
+        let id = insert(c, actor, "order_type", sale).await?;
+        set_setting(c, "retail_type", id).await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn initialize(c: &mut SqliteConnection, actor: i64, setup: &Setup) -> Result<()> {
+    prepare_mode(c, actor, &setup.business_mode).await?;
+    set_setting(c, "business_mode", &setup.business_mode).await?;
     let code = setup.code.trim().to_ascii_uppercase();
     let currency = Currency {
         name: Label::new(
@@ -222,7 +242,7 @@ pub(crate) async fn initialize(c: &mut SqliteConnection, actor: i64, setup: &Set
         },
     )
     .await?;
-    if !setup.table.trim().is_empty() {
+    if setup.business_mode == "restaurant" && !setup.table.trim().is_empty() {
         required(&setup.table, 80)?;
         let table = DiningTable {
             name: Label::both(&setup.table),
@@ -260,18 +280,30 @@ fn permission(kind: &str) -> Result<&'static str> {
 }
 
 async fn config(c: &mut SqliteConnection, actor: &Actor) -> Result<Value> {
-    let options =
-        sqlx::query("SELECT * FROM records WHERE kind NOT IN ('item','employee') ORDER BY id")
-            .fetch_all(&mut *c)
-            .await?
-            .iter()
-            .map(row)
-            .collect::<Result<Vec<_>>>()?;
-    let mut result = json!({"records":options,"base":get_setting::<i64>(c,"base").await?,
+    let mode: String = get_setting(c, "business_mode").await?;
+    let retail = mode == "retail";
+    let retail_type: i64 = get_setting(c, "retail_type").await?;
+    let options = sqlx::query(
+        "SELECT * FROM records WHERE kind NOT IN ('item','employee')
+            AND (?1=0 OR kind NOT IN ('area','table'))
+            AND (kind<>'order_type' OR (id=?2)=?1) ORDER BY id",
+    )
+    .bind(retail)
+    .bind(retail_type)
+    .fetch_all(&mut *c)
+    .await?
+    .iter()
+    .map(row)
+    .collect::<Result<Vec<_>>>()?;
+    let mut result = json!({"business_mode":mode,"retail_type":retail_type,"records":options,"base":get_setting::<i64>(c,"base").await?,
         "profile":get_setting::<Value>(c,"profile").await?, "policy":get_setting::<Value>(c,"policy").await?,
         "appearance":get_setting::<Value>(c,"appearance").await?, "language":get_setting::<String>(c,"language").await?});
     if actor.can("settings") {
         result["extra"] = get_setting(c, "extra").await?;
+    }
+    if retail {
+        result["policy"]["kitchen"] = json!(false);
+        return Ok(result);
     }
     result["builtin_types"] = get_setting(c, "builtin_types").await?;
     if actor.can("sell") || actor.can("tables") {
@@ -417,9 +449,21 @@ async fn remove(c: &mut SqliteConnection, me: &Actor, kind: &str, data: &Value) 
 async fn settings(c: &mut SqliteConnection, me: &Actor, dir: &Path, data: Value) -> Result<Value> {
     require(me, "settings")?;
     let key = data["key"].as_str().ok_or(Error::Code("invalid"))?;
-    let new = data["value"].clone();
+    let mut new = data["value"].clone();
     let old: Value = get_setting(c, key).await?;
     match key {
+        "business_mode" => {
+            check(me.role.owner, "denied")?;
+            if new != old {
+                let pending: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM orders WHERE status IN ('open','held'))",
+                )
+                .fetch_one(&mut *c)
+                .await?;
+                check(!pending, "finish_orders")?;
+                prepare_mode(c, me.id, new.as_str().ok_or(Error::Code("invalid"))?).await?;
+            }
+        }
         "profile" => {
             let profile: Profile = serde_json::from_value(new.clone())?;
             validate::label(&profile.name, true, 140)?;
@@ -458,6 +502,9 @@ async fn settings(c: &mut SqliteConnection, me: &Actor, dir: &Path, data: Value)
             )?;
         }
         "policy" => {
+            if retail_mode(c).await? && new.is_object() {
+                new["kitchen"] = json!(old["kitchen"] == true);
+            }
             let p: Policy = serde_json::from_value(new.clone())?;
             check(
                 (1..=1440).contains(&p.idle_minutes)
@@ -522,6 +569,15 @@ impl Register {
         mut data: Value,
     ) -> Result<Value> {
         let dir = self.data_path().join("images");
+        if matches!(data["kind"].as_str(), Some("area" | "table" | "order_type")) {
+            check(!retail_mode(c).await?, "denied")?;
+            if data["kind"] == "order_type" && data["id"].as_i64().is_some_and(|id| id > 0) {
+                check(
+                    data["id"] != get_setting::<i64>(c, "retail_type").await?,
+                    "denied",
+                )?;
+            }
+        }
         match action {
             "config" => config(c, me).await,
             "settings_save" => {
@@ -536,6 +592,7 @@ impl Register {
                 let kind = data["kind"].as_str().unwrap_or_default();
                 let permission = match kind {
                     "employee" => "employees",
+                    "user" => "users",
                     "item" => "items",
                     "profile" => "settings",
                     _ => return Err(Error::Code("invalid")),

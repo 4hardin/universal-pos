@@ -15,7 +15,7 @@ pub fn settings(m: &Model) -> Markup {
                     ("policy","policy","sliders-horizontal"),("appearance","appearance","palette"),
                     ("translations","translations","languages"),("backup","backup","database-backup"),("extra","extra","settings-2")
                 ]{
-                    @if m.can(if key=="backup"{"backup"}else{"settings"}){
+                    @if (key!="order_type" || !m.retail()) && m.can(if key=="backup"{"backup"}else{"settings"}){
                         (action("tab",key,&m.t(label),glyph,if key==tab{"chosen"}else{""}))
                     }
                 }
@@ -36,6 +36,12 @@ pub fn settings(m: &Model) -> Markup {
                     "translations"=>{(translations(m))}
                     "backup"=>{(backups(m))}
                     "profile"=>{
+                        @if m.boot["user"]["role"]["owner"]==true {
+                            form data-form="business_mode" class="card toolbar"{
+                                (crate::entry::business_mode(m,&m.config["business_mode"]))
+                                (submit(&m.t("save"),"check"))
+                            }
+                        }
                         div class="card stack"{
                             div class="toolbar"{h2{(m.t("profile"))}(action("profile_edit","",&m.t("edit"),"pencil","primary"))}
                             div class="inline"{(thumb(&d["logo"],"store"))h2{(m.name(&d["name"]))}}
@@ -76,7 +82,7 @@ pub fn settings(m: &Model) -> Markup {
                                 (field(m,"destination","destination","text",&d["destination"],false))
                                 (field(m,"day_minutes","day_minutes","number",&d["day_minutes"],true))
                                 (amount_field("overtime_bps",&m.t("overtime_bps"),&d["overtime_bps"],2,true))
-                                (check(m,"kitchen","kitchen",d["kitchen"]==true))
+                                @if !m.retail(){(check(m,"kitchen","kitchen",d["kitchen"]==true))}
                                 (check(m,"autostart","autostart",d["autostart"]==true))
                             }
                             div class="form-actions"{(submit(&m.t("save"),"check"))}
@@ -161,7 +167,11 @@ pub fn dialog(m: &Model, d: &Value) -> Markup {
             strong dir="ltr"{(m.timestamp(&d["created"]))}
             small dir="ltr"{(text(&d["id"]))}
             p{(m.t("restore_help"))}
-            (password(m,"secret","current_password","","current-password",true))
+            @if m.boot["user"]["has_password"] == true {
+                (password(m,"secret","current_password","","current-password",true))
+            } @else {
+                (crate::entry::pin_field(m,"secret","current_pin",true))
+            }
             div class="form-actions"{
                 (action("close","",&m.t("cancel"),"","ghost"))
                 (submit(&m.t("restore_confirm"),"rotate-ccw"))
@@ -281,6 +291,18 @@ pub async fn save(ui: Ui, action: &str, key: &str, mut data: Value) -> UiResult 
             }
             data = profile;
         }
+        "business_mode" => {
+            data = data["business_mode"].clone();
+            if ui
+                .model
+                .with_untracked(|m| m.config["business_mode"] == data)
+            {
+                return Ok(());
+            }
+            if ui.model.with_untracked(|m| !m.cart.lines.is_empty()) {
+                return Err("finish_orders".into());
+            }
+        }
         "base" => data = json!(number(&data["base"])),
         "language" => data = data["language"].clone(),
         "appearance" => data["columns"] = json!(number(&data["columns"])),
@@ -312,7 +334,12 @@ pub async fn save(ui: Ui, action: &str, key: &str, mut data: Value) -> UiResult 
     }
     let config = invoke("settings_save", json!({"key":action,"value":data})).await?;
     ui.load(invoke("bootstrap", Value::Null).await?);
-    ui.model.update(|m| m.config = config);
+    ui.model.update(|m| {
+        m.config = config;
+        if action == "business_mode" {
+            crate::pos::new_cart(m);
+        }
+    });
     ui.notify("settings_saved");
     Ok(())
 }

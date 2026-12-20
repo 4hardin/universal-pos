@@ -1,5 +1,4 @@
 import {withRegister} from './window.mjs';
-import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 
 await withRegister(async page=>{
@@ -16,7 +15,7 @@ await withRegister(async page=>{
     await page.waitForSelector('dialog[open]',{state:'detached'});
   };
   await page.waitForSelector('.welcome-box');
-  await call('setup',{username:'owner',password:randomUUID(),display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',decimals:2,language:'en',table:'A1'});
+  await call('setup',{business_mode:'restaurant',pin:'1458',display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',decimals:2,language:'en',table:'A1'});
   await page.reload();
   await page.waitForSelector('.workspace');
   await nav('catalog');
@@ -97,4 +96,57 @@ await withRegister(async page=>{
   assert.match(await page.locator('.stat-grid').innerText(),/120.00/);
   assert.equal((await call('payroll',{from:'2025-02-01',to:'2025-02-28'})).totals.overtime_minutes,60);
   console.log('Profile, hourly salary, attendance correction, overtime and commission passed');
+
+  const mode=async value=>{
+    await nav('settings');
+    await field('business_mode').selectOption(value);
+    await click('form[data-form=business_mode] [type=submit]');
+    assert.equal((await call('config')).business_mode,value);
+  };
+  await mode('retail');
+  assert.equal(await page.locator('[data-key=tables],[data-key=order_type]').count(),0);
+  await act('tab','policy');
+  assert.equal(await field('kitchen').count(),0);
+  await nav('reports');
+  assert.equal(await field('order_type').count(),0);
+  await nav('users');
+  await act('user_edit','');
+  assert.doesNotMatch(await field('role_id').innerText(),/Waiter/);
+  await fill('display_name','Sara');
+  await fill('pin','0234');
+  await fill('confirm','0234');
+  await page.locator('dialog input[type=file]').setInputFiles('ui/public/mark.png');
+  await page.waitForSelector('dialog .photo-preview img[src]');
+  await save();
+  await act('logout');
+  await page.waitForSelector('.account-list img[src]');
+  assert.equal(await page.locator('.account-list button').count(),2);
+  const signIn=async (name,pin)=>{
+    await page.locator('.account-list button').filter({hasText:name}).click();
+    await page.waitForSelector('[data-form=login]');
+    await fill('secret',pin);
+    await page.waitForSelector('.workspace');
+    await ready();
+  };
+  await signIn('Sara','٠٢٣٤');
+  await nav('pos');
+  assert.equal(await page.locator('[name=order_kind],[name=sale_table],[data-act=send_order]').count(),0);
+  await act('add_item');
+  await page.keyboard.press('F6');
+  await ready();
+  assert.equal(await page.locator('.cart-line').count(),1);
+  assert.equal(await page.locator('.notice.error').textContent(),'');
+  await act('pay');
+  await submit();
+  await page.waitForSelector('.receipt-paper');
+  assert.equal(await page.locator('[data-act=kitchen_toggle]').count(),0);
+  assert.doesNotMatch(await page.locator('.receipt-paper').innerText(),/Order type|Takeaway|Dine-in/);
+  await act('close');
+  await act('logout');
+  await signIn('Owner','1458');
+  await mode('restaurant');
+  await nav('tables');
+  assert.equal(await page.locator('.dining-table').count(),1);
+  assert.equal((await call('sale',{id:1})).status,'paid');
+  console.log('PIN sign-in, retail checkout and restaurant settings recovery passed');
 });

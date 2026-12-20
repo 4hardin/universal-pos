@@ -1,4 +1,4 @@
-use crate::{Error, Register, Result, common::*};
+use crate::{Error, Register, Result, common::*, photos};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use pos_shared::{Actor, Limits, PERMISSIONS, Role, Setup, UserEdit};
 use rand_core::OsRng;
@@ -37,18 +37,9 @@ pub(crate) fn require(actor: &Actor, permission: &str) -> Result<()> {
     check(actor.can(permission), "denied")
 }
 
-async fn hash(secret: String, pin: bool) -> Result<String> {
-    if pin {
-        check(
-            (4..=10).contains(&secret.len()) && secret.bytes().all(|n| n.is_ascii_digit()),
-            "pin_length",
-        )?;
-    } else {
-        check(
-            (8..=128).contains(&secret.chars().count()) && !secret.trim().is_empty(),
-            "password_length",
-        )?;
-    }
+async fn hash_pin(pin: &str) -> Result<String> {
+    let secret = pos_shared::pin_digits(pin);
+    check(pos_shared::valid_pin(&secret), "pin_length")?;
     tokio::task::spawn_blocking(move || {
         let salt = SaltString::generate(&mut OsRng);
         Argon2::default()
@@ -92,7 +83,8 @@ fn actor_from(row: &SqliteRow) -> Result<Actor> {
         language: row.try_get("language")?,
         theme: row.try_get("theme")?,
         enabled: row.try_get("enabled")?,
-        has_pin: row.try_get("has_pin")?,
+        photo: row.try_get("photo")?,
+        has_password: row.try_get("has_password")?,
         role: role_from(row)?,
         limits: serde_json::from_str(row.try_get("limits")?)?,
     })
@@ -100,7 +92,7 @@ fn actor_from(row: &SqliteRow) -> Result<Actor> {
 
 pub(crate) async fn actor(c: &mut SqliteConnection, user: i64) -> Result<Actor> {
     let row = sqlx::query(
-        "SELECT u.*,u.pin_hash IS NOT NULL AS has_pin, r.name AS role_name,r.permissions,r.owner
+        "SELECT u.*,u.password_hash <> '' AS has_password, r.name AS role_name,r.permissions,r.owner
         FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?",
     )
     .bind(user)
@@ -119,16 +111,6 @@ async fn role(c: &mut SqliteConnection, id: i64) -> Result<Role> {
     role_from(&row)
 }
 
-fn valid_username(name: &str) -> Result<()> {
-    check(
-        (2..=48).contains(&name.len())
-            && name
-                .chars()
-                .all(|c| c.is_alphanumeric() || ['-', '_', '.', '@'].contains(&c)),
-        "username_rules",
-    )
-}
-
 async fn validate_preferences(c: &mut SqliteConnection, language: &str, theme: &str) -> Result<()> {
     check(matches!(theme, "system" | "light" | "dark"), "invalid")?;
     if !matches!(language, "ar" | "en") {
@@ -143,15 +125,10 @@ async fn setup(c: &mut SqliteConnection, setup: Setup) -> Result<i64> {
         .fetch_one(&mut *c)
         .await?;
     check(count == 0, "already_configured")?;
-    valid_username(&setup.username)?;
     required(&setup.display_name, 80)?;
     required(&setup.business, 140)?;
     validate_preferences(c, &setup.language, "system").await?;
-    let password = hash(setup.password.clone(), false).await?;
-    let pin = match setup.pin.as_deref() {
-        Some(p) if !p.is_empty() => Some(hash(p.to_owned(), true).await?),
-        _ => None,
-    };
+    let pin = hash_pin(&setup.pin).await?;
     let presets: &[(&str, &[&str])] = &[
         ("owner", PERMISSIONS),
         (
@@ -184,11 +161,9 @@ async fn setup(c: &mut SqliteConnection, setup: Setup) -> Result<i64> {
     }
     let user = sqlx::query(
         "INSERT INTO users(username,display_name,password_hash,pin_hash,role_id,language,limits)
-            VALUES (?,?,?,?,(SELECT id FROM roles WHERE owner=1),?,?)",
+            VALUES (lower(hex(randomblob(16))),?,'',?,(SELECT id FROM roles WHERE owner=1),?,?)",
     )
-    .bind(&setup.username)
     .bind(&setup.display_name)
-    .bind(password)
     .bind(pin)
     .bind(&setup.language)
     .bind(serde_json::to_string(&Limits::default())?)
@@ -214,24 +189,15 @@ async fn setup(c: &mut SqliteConnection, setup: Setup) -> Result<i64> {
 
 async fn authenticate(
     c: &mut SqliteConnection,
-    session: &Session,
-    data: &Value,
-    unlock: bool,
+    user_id: i64,
+    secret: &Value,
+    action: &str,
 ) -> Result<i64> {
-    let name = data["username"].as_str().unwrap_or("").trim();
-    let secret = data["secret"].as_str().ok_or(Error::Code("bad_login"))?;
-    let row = if unlock {
-        check(session.locked, "bad_login")?;
-        sqlx::query("SELECT * FROM users WHERE id=? AND enabled=1")
-            .bind(session.user)
-            .fetch_optional(&mut *c)
-            .await?
-    } else {
-        sqlx::query("SELECT * FROM users WHERE username=? AND enabled=1")
-            .bind(name)
-            .fetch_optional(&mut *c)
-            .await?
-    };
+    let secret = secret.as_str().ok_or(Error::Code("bad_login"))?;
+    let row = sqlx::query("SELECT * FROM users WHERE id=? AND enabled=1")
+        .bind(user_id)
+        .fetch_optional(&mut *c)
+        .await?;
     let Some(row) = row else {
         audit(c, None, "login_failed", "register", (), ()).await?;
         return Err(Error::Code("bad_login"));
@@ -239,12 +205,16 @@ async fn authenticate(
     let user: i64 = row.get("id");
     let now = chrono::Utc::now().timestamp();
     check(row.get::<i64, _>("locked_until") <= now, "account_locked")?;
-    let mut accepted = verify(secret.to_owned(), row.get("password_hash")).await;
-    if unlock
-        && !accepted
+    // Legacy accounts keep their password for restores until a new PIN replaces it.
+    let password: String = row.get("password_hash");
+    let mut accepted = false;
+    if (action != "restore" || password.is_empty())
         && let Some(pin) = row.get::<Option<String>, _>("pin_hash")
     {
-        accepted = verify(secret.to_owned(), pin).await;
+        accepted = verify(pos_shared::pin_digits(secret), pin).await;
+    }
+    if !accepted && !password.is_empty() {
+        accepted = verify(secret.to_owned(), password).await;
     }
     let before: i64 = row.get("failures");
     let mut failures = if accepted { 0 } else { before + 1 };
@@ -260,7 +230,7 @@ async fn authenticate(
         .bind(user)
         .execute(&mut *c)
         .await?;
-    let action = match (accepted, unlock) {
+    let action = match (accepted, action == "unlock") {
         (false, _) => "login_failed",
         (true, true) => "unlock",
         _ => "login",
@@ -290,9 +260,20 @@ async fn bootstrap(c: &mut SqliteConnection, session: &Session) -> Result<Value>
     let language: String = get_setting(c, "language").await?;
     let langs: Value = get_setting(c, "languages").await?;
     let public = if session.locked { None } else { user.as_ref() };
+    let mut accounts = Vec::new();
+    if configured && public.is_none() {
+        let rows = sqlx::query("SELECT id,display_name,photo,password_hash<>'' AS has_password,pin_hash IS NOT NULL AS has_pin
+            FROM users WHERE enabled=1 AND (?1 IS NULL OR id=?1) ORDER BY display_name COLLATE NOCASE,id")
+            .bind(session.user).fetch_all(&mut *c).await?;
+        for row in rows {
+            accounts.push(json!({"id":row.get::<i64,_>("id"),"display_name":row.get::<String,_>("display_name"),
+                "photo":row.get::<String,_>("photo"),"has_password":row.get::<bool,_>("has_password"),
+                "has_pin":row.get::<bool,_>("has_pin")}));
+        }
+    }
     Ok(
         json!({"configured":configured,"locked":session.locked, "user":public,
-        "screen_name":user.as_ref().map(|u|&u.display_name),
+        "accounts":accounts,
         "language":user.as_ref().map(|u|u.language.as_str()).unwrap_or(if language.is_empty(){"en"}else{&language}),
         "theme":user.as_ref().map(|u|u.theme.as_str()).unwrap_or("system"),
         "languages":langs, "business":get_setting::<String>(c,"business").await?,
@@ -316,7 +297,13 @@ impl Register {
                 let id = if action == "setup" {
                     setup(&mut tx, serde_json::from_value(data)?).await?
                 } else {
-                    match authenticate(&mut tx, &session, &data, action == "unlock").await {
+                    let user = if action == "unlock" {
+                        check(session.locked, "bad_login")?;
+                        session.user.ok_or(Error::Code("bad_login"))?
+                    } else {
+                        id(&data, "user_id")?
+                    };
+                    match authenticate(&mut tx, user, &data["secret"], action).await {
                         Ok(id) => id,
                         Err(e @ Error::Code("bad_login" | "account_locked")) => {
                             tx.commit().await?;
@@ -341,6 +328,19 @@ impl Register {
                 }
                 bootstrap(&mut tx, &session).await?
             }
+            "images" if session.user.is_none() || session.locked => {
+                let keys = data["keys"].as_array().ok_or(Error::Code("invalid"))?;
+                check(data["full"] != true && keys.len() <= 80, "denied")?;
+                let allowed: Vec<String> = sqlx::query_scalar(
+                    "SELECT photo FROM users WHERE enabled=1 AND photo<>'' AND (?1 IS NULL OR id=?1)")
+                    .bind(session.user).fetch_all(&mut *tx).await?;
+                check(
+                    keys.iter()
+                        .all(|key| allowed.iter().any(|photo| key == photo.as_str())),
+                    "denied",
+                )?;
+                photos::load(&self.data_path().join("images"), &data)?
+            }
             "touch" | "heartbeat" => {
                 session.active()?;
                 if action == "touch" {
@@ -354,8 +354,7 @@ impl Register {
                 if matches!(action, "backups" | "backup_create" | "restore") {
                     require(&me, "backup")?;
                     if action == "restore" {
-                        let credentials = json!({"username":me.username,"secret":data["secret"]});
-                        let result = authenticate(&mut tx, &session, &credentials, false).await;
+                        let result = authenticate(&mut tx, me.id, &data["secret"], "restore").await;
                         if let Err(e @ Error::Code("bad_login" | "account_locked")) = result {
                             tx.commit().await?;
                             if matches!(e, Error::Code("account_locked")) {
@@ -430,9 +429,15 @@ impl Register {
             }
             "config" | "settings_save" | "records" | "record" | "record_save" | "record_delete"
             | "rates" | "upload" | "images" => self.catalog(c, me, action, data).await,
-            "access" | "user_save" | "role_save" | "preferences" | "audit" => {
-                manage(c, me, action, data).await
+            "user_save" => {
+                require(me, "users")?;
+                let user: UserEdit = serde_json::from_value(data)?;
+                if let Some(photo) = user.photo.as_deref().filter(|key| !key.is_empty()) {
+                    photos::verify(&self.data_path().join("images"), photo)?;
+                }
+                save_user(c, me, user).await
             }
+            "access" | "role_save" | "preferences" | "audit" => manage(c, me, action, data).await,
             _ => Err(Error::Code("invalid")),
         }
     }
@@ -446,7 +451,7 @@ fn can_manage(me: &Actor, target: &Role) -> Result<()> {
 }
 
 // Delegation must respect the issuing operator's financial limits, including
-// password resets on users whose role has the same permission set.
+// PIN resets on users whose role has the same permission set.
 fn allow_limits(me: &Actor, requested: &Limits) -> Result<()> {
     let current = &me.limits;
     let permitted = [
@@ -461,7 +466,6 @@ fn allow_limits(me: &Actor, requested: &Limits) -> Result<()> {
 }
 
 async fn save_user(c: &mut SqliteConnection, me: &Actor, user: UserEdit) -> Result<Value> {
-    valid_username(&user.username)?;
     required(&user.display_name, 80)?;
     validate_preferences(c, &user.language, &user.theme).await?;
     let limits = &user.limits;
@@ -493,28 +497,35 @@ async fn save_user(c: &mut SqliteConnection, me: &Actor, user: UserEdit) -> Resu
             )?;
         }
     }
-    let password = if user.password.is_empty() && old.is_some() {
-        None
-    } else {
-        Some(hash(user.password, false).await?)
-    };
-    let update_pin = user.pin.is_some();
-    let pin = match user.pin {
-        Some(pin) if !pin.is_empty() => Some(hash(pin, true).await?),
-        _ => None,
+    let pin = match user.pin.as_deref() {
+        None if old.is_some() => None,
+        value => Some(hash_pin(value.unwrap_or_default()).await?),
     };
     let limits = serde_json::to_string(&user.limits)?;
     let uid = if old.is_some() {
-        sqlx::query("UPDATE users SET username=?,display_name=?,role_id=?,language=?,theme=?,limits=?,enabled=?,
-            password_hash=COALESCE(?,password_hash),pin_hash=CASE WHEN ? THEN ? ELSE pin_hash END WHERE id=?")
-            .bind(user.username).bind(user.display_name).bind(user.role_id).bind(user.language).bind(user.theme)
-            .bind(limits).bind(user.enabled).bind(&password).bind(update_pin).bind(pin).bind(user.id).execute(&mut *c).await?;
+        sqlx::query(
+            "UPDATE users SET display_name=?,role_id=?,language=?,theme=?,limits=?,enabled=?,
+            photo=COALESCE(?,photo),password_hash=CASE WHEN ? THEN '' ELSE password_hash END,
+            pin_hash=COALESCE(?,pin_hash) WHERE id=?",
+        )
+        .bind(user.display_name)
+        .bind(user.role_id)
+        .bind(user.language)
+        .bind(user.theme)
+        .bind(limits)
+        .bind(user.enabled)
+        .bind(user.photo)
+        .bind(pin.is_some())
+        .bind(&pin)
+        .bind(user.id)
+        .execute(&mut *c)
+        .await?;
         user.id
     } else {
-        sqlx::query("INSERT INTO users(username,display_name,role_id,language,theme,limits,enabled,password_hash,pin_hash)
-            VALUES(?,?,?,?,?,?,?,?,?)")
-            .bind(user.username).bind(user.display_name).bind(user.role_id).bind(user.language).bind(user.theme)
-            .bind(limits).bind(user.enabled).bind(&password).bind(pin).execute(&mut *c).await?.last_insert_rowid()
+        sqlx::query("INSERT INTO users(username,display_name,role_id,language,theme,limits,enabled,photo,password_hash,pin_hash)
+            VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?,?,'',?)")
+            .bind(user.display_name).bind(user.role_id).bind(user.language).bind(user.theme)
+            .bind(limits).bind(user.enabled).bind(user.photo.unwrap_or_default()).bind(&pin).execute(&mut *c).await?.last_insert_rowid()
     };
     let saved = actor(c, uid).await?;
     audit(
@@ -523,7 +534,7 @@ async fn save_user(c: &mut SqliteConnection, me: &Actor, user: UserEdit) -> Resu
         "user_save",
         &format!("user/{uid}"),
         old,
-        json!({"user":saved,"password_changed":password.is_some(),"pin_changed":update_pin}),
+        json!({"user":saved,"pin_changed":pin.is_some()}),
     )
     .await?;
     Ok(json!(saved))
@@ -564,9 +575,8 @@ async fn manage(c: &mut SqliteConnection, me: &Actor, action: &str, data: Value)
     }
     require(me, "users")?;
     match action {
-        "user_save" => save_user(c, me, serde_json::from_value(data)?).await,
         "role_save" => {
-            let new: Role = serde_json::from_value(data)?;
+            let mut new: Role = serde_json::from_value(data)?;
             required(&new.name, 64)?;
             check(
                 !new.owner
@@ -582,6 +592,22 @@ async fn manage(c: &mut SqliteConnection, me: &Actor, action: &str, data: Value)
             } else {
                 None
             };
+            if retail_mode(c).await? {
+                check(
+                    !new.permissions
+                        .iter()
+                        .any(|p| pos_shared::restaurant_permission(p)),
+                    "denied",
+                )?;
+                if let Some(old) = &old {
+                    new.permissions.extend(
+                        old.permissions
+                            .iter()
+                            .filter(|p| pos_shared::restaurant_permission(p))
+                            .cloned(),
+                    );
+                }
+            }
             let id = if let Some(ref old) = old {
                 can_manage(me, old)?;
                 check(!old.owner && old.id != me.role.id, "self_edit")?;
@@ -613,7 +639,7 @@ async fn manage(c: &mut SqliteConnection, me: &Actor, action: &str, data: Value)
             Ok(json!(saved))
         }
         "access" => {
-            let users=sqlx::query("SELECT u.*,u.pin_hash IS NOT NULL AS has_pin,r.name AS role_name,r.permissions,r.owner
+            let users=sqlx::query("SELECT u.*,u.password_hash <> '' AS has_password,r.name AS role_name,r.permissions,r.owner
                 FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.id LIMIT ? OFFSET ?")
                 .bind(limit).bind(offset).fetch_all(&mut *c).await?.iter().map(actor_from).collect::<Result<Vec<_>>>()?;
             let roles = sqlx::query(

@@ -1,6 +1,5 @@
 import {withRegister} from './window.mjs';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 
 await withRegister(async page => {
   const ready=()=>page.waitForSelector('#root:not(.busy)');
@@ -16,7 +15,7 @@ await withRegister(async page => {
   await field('locale').selectOption('ar');
   await ready();
   await page.waitForFunction(()=>document.querySelector('[name=business]').value==='Orchid Market');
-  await invoke('setup',{username:'owner',password:randomUUID(),display_name:'Amina',business:'Orchid Market',code:'USD',symbol:'$',decimals:2,language:'en'});
+  await invoke('setup',{business_mode:'restaurant',pin:'1458',display_name:'Amina',business:'Orchid Market',code:'USD',symbol:'$',decimals:2,language:'en'});
   for(let i=0;i<15;i++){
     await invoke('record_save',{kind:'item',data:{name:{en:'Coffee '+i,ar:'قهوة '+i},prices:{USD:350},barcode:'5201234567'+String(i).padStart(2,'0'),sku:'ITEM-'+i}});
   }

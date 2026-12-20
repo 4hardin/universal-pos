@@ -115,7 +115,7 @@ pub fn dashboard(m: &Model) -> Markup {
                 (card(m,if m.can("reports"){"sales_today"}else{"own_sales"},&total(m,&current["amount"]),"wallet","featured",
                     html!{small{(m.locale.digits(number(&current["count"])))" "(m.t("transactions"))}}))
             }
-            (card(m,"open_tables",&m.locale.digits(number(&d["open"])),"utensils","indigo",html!{}))
+            @if !m.retail(){(card(m,"open_tables",&m.locale.digits(number(&d["open"])),"utensils","indigo",html!{}))}
             (card(m,"low_stock",&m.locale.digits(number(&d["low_count"])),"package","amber",html!{}))
             (card(m,"present",&m.locale.digits(number(&d["present"])),"users-round","green",html!{}))
         }
@@ -153,12 +153,12 @@ pub fn dashboard(m: &Model) -> Markup {
                 }
                 @if array(&d["recent"]).is_empty(){(empty(&m.t("no_sales"),"","receipt-text",html!{}))}
                 @else{div class="scroll-table"{table{
-                    thead{tr{@for key in ["order","when","order_type","customer","total","status","receipt"]{th{(m.t(key))}}}}
+                    thead{tr{@for key in ["order","when","order_type","customer","total","status","receipt"]{@if key!="order_type" || !m.retail(){th{(m.t(key))}}}}}
                     tbody{@for r in array(&d["recent"]){
                         tr{
                             td{strong{"#"(m.locale.digits(number(&r["id"])))}}
                             td{(m.timestamp(&r["paid_at"]))}
-                            td{(m.label(&r["order_type"]))}
+                            @if !m.retail(){td{(m.label(&r["order_type"]))}}
                             td dir="auto"{(if text(&r["customer"]).is_empty(){"–"}else{text(&r["customer"])})}
                             td class="num"{(total(m,&r["net"]))}
                             td{span class="badge good"{(m.t(text(&r["status"])))}}
@@ -192,7 +192,7 @@ fn filters(m: &Model) -> Markup {
             (select("user",&m.t("user"),&scalar(&m.filter["user"]),&users,false))
             (select("category",&m.t("category"),&scalar(&m.filter["category"]),&category,false))
             (field(m,"item_query","filter_item","text",&m.filter["item_query"],false))
-            (select("order_type",&m.t("order_type"),&scalar(&m.filter["order_type"]),&types,false))
+            @if !m.retail(){(select("order_type",&m.t("order_type"),&scalar(&m.filter["order_type"]),&types,false))}
         }
         div class="toolbar"{
             (field(m,"report_month","month","month",&json!(&from[..7]),false))
@@ -233,7 +233,7 @@ fn groups(m: &Model, key: &str, limit: usize) -> Markup {
 
 pub fn breakdowns(m: &Model, limit: usize) -> Markup {
     html! {
-        @for key in ["top_items","by_category","by_method","by_user","by_type"]{(groups(m,key,limit))}
+        @for key in ["top_items","by_category","by_method","by_user","by_type"]{@if key!="by_type" || !m.retail(){(groups(m,key,limit))}}
     }
 }
 

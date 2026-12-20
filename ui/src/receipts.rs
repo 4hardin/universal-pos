@@ -45,9 +45,11 @@ fn slip(m: &Model, sale: &Value, lang: &str, kitchen: bool) -> Markup {
         }
         h3 data-print-row{(locale.t(if kitchen{"kitchen_ticket"}else{"sales_receipt"}))" #"(locale.digits(number(&cart["id"])))}
         (row(&locale.t("date"),&format!("{} {}",locale.date(&time[..10]),locale.digits(&time[11..]))))
-        (row(&locale.t("order_type"),&locale.name(&sale["type_name"])))
-        @if !cart["table_id"].is_null(){(row(&locale.t("table"),&locale.name(&sale["table_name"])))}
-        @if !cart["number"].is_null(){(row(&locale.t("order_number"),&locale.digits(number(&cart["number"]))))}
+        @if !m.retail(){
+            (row(&locale.t("order_type"),&locale.name(&sale["type_name"])))
+            @if !cart["table_id"].is_null(){(row(&locale.t("table"),&locale.name(&sale["table_name"])))}
+            @if !cart["number"].is_null(){(row(&locale.t("order_number"),&locale.digits(number(&cart["number"]))))}
+        }
         @if !text(&cart["customer"]).is_empty(){(row(&locale.t("customer"),text(&cart["customer"])))}
         (row(&locale.t("cashier_name"),text(&sale["operator"])))
         (row(&locale.t("status"),&locale.t(if sale["status"]=="void"{"voided"}else{text(&sale["status"])})))
@@ -91,7 +93,8 @@ pub fn dialog(m: &Model, d: &Value) -> Markup {
     let selected = d["language"]
         .as_str()
         .unwrap_or_else(|| text(&policy["receipt_language"]));
-    let kitchen = d["kitchen"] == true;
+    let dining = !m.retail() && d["sale"]["cart"]["order_type"] != m.config["retail_type"];
+    let kitchen = dining && d["kitchen"] == true;
     let language = if matches!(selected, "user" | "") {
         m.locale.code.as_str()
     } else {
@@ -101,7 +104,7 @@ pub fn dialog(m: &Model, d: &Value) -> Markup {
         (heading(m,&m.t(if kitchen{"kitchen_ticket"}else if d["paid_now"]==true{"order_paid"}else{"receipt_preview"})))
         div class="toolbar"{
             (select("print_language",&m.t("receipt_language"),selected,&[("user".into(),m.t("user_language")),("en".into(),m.t("english")),("ar".into(),m.t("arabic")),("both".into(),m.t("both"))],true))
-            (action("kitchen_toggle","",&m.t(if kitchen{"receipt"}else{"kitchen_ticket"}),"receipt-text","ghost"))
+            @if dining{(action("kitchen_toggle","",&m.t(if kitchen{"receipt"}else{"kitchen_ticket"}),"receipt-text","ghost"))}
         }
         div class="paper-preview"{
             div class="printable receipt-paper" style=(format!("--paper-width:{}mm",number(&policy["receipt_width"]))){

@@ -12,10 +12,11 @@ The [workspace](../Cargo.toml) targets Rust 2024. The [Tauri host](../desktop/sr
 
 ## 2. Accounts and access
 
-[Shared permissions](../shared/src/access.rs) are checked in the [native session](../db/src/auth.rs) for each request. Only a successful credential check starts a session. Passwords and unlock PINs have independent random salts. Failure counts persist across restarts. Limits use basis points, base-currency minor units and whole void counts.
+[Shared permissions](../shared/src/access.rs) are checked in the [native session](../db/src/auth.rs) for each request. Only a successful credential check starts a session. The register hashes each four-digit PIN with Argon2id and an independent random salt. Failure counts persist across restarts. Limits use basis points, base-currency minor units and whole void counts.
 
 - Run `cargo test -p pos-db --test access`. Verify single-owner initialization, the exclusive lock, the absence of secrets from the audit view, five failed attempts and blocked actions by a restricted user.
-- In Users, save a role with only selling enabled, assign a new user and sign in as them. Try opening settings, editing prices and giving a discount. Test lock with both the PIN and password.
+- In Users, save a role with only selling enabled, assign a new user and sign in as them. Try opening settings, editing prices and giving a discount. Verify automatic sign-in after the fourth digit and unlock with the same PIN. Check that disabled users and private photos stay off the sign-in screen.
+- Test an older account with and without an unlock PIN. Verify the existing password still works until you set a replacement PIN in Users & roles.
 
 ## 3. Languages and layout
 
@@ -25,6 +26,8 @@ The [English](../i18n/en.json) and [Arabic](../i18n/ar.json) catalogs ship with 
 - In a fresh profile switch the wizard to Arabic, create the owner, lock, unlock by PIN and return to English. Verify the reversed navigation and controls. Test a new RTL language in Settings.
 
 ## 4. Catalog and settings
+
+- Run `node scripts/management.mjs` to switch between Restaurant and Retail, check cashier sign-in by photo, sell an item and confirm the floor plan survives the switch. In a new Retail register, verify setup skips the table field and reports omit order types. Try switching modes while an order is held.
 
 [Catalog edits](../db/src/catalog.rs) and [validation](../db/src/catalog/validate.rs) run in the same transaction as the audit entry. Currency amounts are minor units. An exchange rate is the number of target units for one base unit, stored to six decimals. The [photo decoder](../db/src/photos.rs) accepts JPEG, PNG and WebP up to 8 MiB and 24 MP and saves fresh JPEGs up to 1,600 pixels with 300-pixel thumbnails.
 

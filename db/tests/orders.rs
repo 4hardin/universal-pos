@@ -146,12 +146,9 @@ async fn takeaway_retry_rollback_refund_and_reopen() {
     drop(f.db);
     let db = Register::open(f._dir.path()).await.unwrap();
     let owner = first_run();
-    db.request(
-        "login",
-        json!({"username":owner["username"],"secret":owner["password"]}),
-    )
-    .await
-    .unwrap();
+    db.request("login", json!({"user_id":1,"secret":owner["pin"]}))
+        .await
+        .unwrap();
     assert_eq!(
         db.request("sale", json!({"id":id})).await.unwrap()["refunded"],
         2500
@@ -221,15 +218,12 @@ async fn native_price_stock_and_user_limits_cannot_be_bypassed() {
         )
         .await
         .unwrap();
-    f.db.request("user_save",json!({"username":"staff","display_name":"Sam","role_id":role["id"],"language":"en",
-        "theme":"system","enabled":true,"password":"test staff password","limits":{"discount_bps":500,"refund":500,"daily_cash":1500,"daily_voids":0}})).await.unwrap();
+    let staff=f.db.request("user_save",json!({"display_name":"Sam","role_id":role["id"],"language":"en",
+        "theme":"system","enabled":true,"pin":"3481","limits":{"discount_bps":500,"refund":500,"daily_cash":1500,"daily_voids":0}})).await.unwrap();
     f.db.request("logout", json!({})).await.unwrap();
-    f.db.request(
-        "login",
-        json!({"username":"staff","secret":"test staff password"}),
-    )
-    .await
-    .unwrap();
+    f.db.request("login", json!({"user_id":staff["id"],"secret":"3481"}))
+        .await
+        .unwrap();
     let mut cart = f.cart(None, 1);
     cart.lines[0].price = 1;
     assert_eq!(
@@ -325,4 +319,122 @@ async fn reports_reconcile_refunds_filters_and_daily_metrics() {
     let dashboard = f.db.request("dashboard", json!({})).await.unwrap();
     assert_eq!(dashboard["current"]["amount"], 2400);
     assert_eq!(dashboard["low_count"], 1);
+}
+
+#[tokio::test]
+async fn retail_checkout_is_independent_and_switching_preserves_restaurant_data() {
+    let f = Fixture::start().await;
+    let mode = |value: &str| json!({"key":"business_mode","value":value});
+    let mut policy = f.db.request("config", json!({})).await.unwrap()["policy"].clone();
+    policy["kitchen"] = json!(true);
+    f.db.request("settings_save", json!({"key":"policy","value":policy}))
+        .await
+        .unwrap();
+    let dining = f.submit(&f.cart(Some(f.table), 1), "open").await;
+    assert_eq!(
+        f.db.request("settings_save", mode("retail"))
+            .await
+            .unwrap_err()
+            .to_string(),
+        "finish_orders"
+    );
+    f.submit(&dining.cart, "paid").await;
+    let retail = f.db.request("settings_save", mode("retail")).await.unwrap();
+    assert_eq!(retail["business_mode"], "retail");
+    assert_eq!(retail["policy"]["kitchen"], false);
+    assert!(
+        retail["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["kind"] != "table"
+                && r["kind"] != "area"
+                && (r["kind"] != "order_type" || r["data"]["service"] == "retail"))
+    );
+    f.db.request(
+        "settings_save",
+        json!({"key":"policy","value":retail["policy"]}),
+    )
+    .await
+    .unwrap();
+    for kind in ["table", "area", "order_type"] {
+        assert_eq!(
+            f.db.request("record_save", json!({"kind":kind,"data":{}}))
+                .await
+                .unwrap_err()
+                .to_string(),
+            "denied"
+        );
+    }
+    let mut cart = f.cart(None, 1);
+    assert!(
+        f.db.request("checkout", f.checkout(&cart, "paid"))
+            .await
+            .is_err()
+    );
+    cart.order_type = retail["retail_type"].as_i64().unwrap();
+    cart.table_id = Some(f.table);
+    assert!(
+        f.db.request("checkout", f.checkout(&cart, "paid"))
+            .await
+            .is_err()
+    );
+    cart.table_id = None;
+    assert!(
+        f.db.request("checkout", f.checkout(&cart, "open"))
+            .await
+            .is_err()
+    );
+    let held = f.submit(&cart, "held").await;
+    assert!(held.cart.number.is_none());
+    assert_eq!(
+        f.db.request("transfer", json!({"id":held.cart.id}))
+            .await
+            .unwrap_err()
+            .to_string(),
+        "denied"
+    );
+    assert!(
+        f.db.request("settings_save", mode("restaurant"))
+            .await
+            .is_err()
+    );
+    let paid = f.submit(&held.cart, "paid").await;
+    assert_eq!(paid.status, "paid");
+    assert_eq!(f.available().await, 7);
+    let today = chrono::Local::now().date_naive().to_string();
+    let report =
+        f.db.request("report", json!({"from":today,"to":today}))
+            .await
+            .unwrap();
+    assert!(report["result"]["by_type"].is_null());
+    assert_eq!(report["result"]["transactions"], 2);
+    let restaurant =
+        f.db.request("settings_save", mode("restaurant"))
+            .await
+            .unwrap();
+    assert_eq!(restaurant["policy"]["kitchen"], true);
+    let records = restaurant["records"].as_array().unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|r| r["id"] == f.table && r["data"]["name"]["en"] == "A")
+    );
+    assert!(records.iter().all(|r| r["data"]["service"] != "retail"));
+    cart.token = "different-order".into();
+    assert!(
+        f.db.request("checkout", f.checkout(&cart, "paid"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        f.db.request("sale", json!({"id":paid.cart.id}))
+            .await
+            .unwrap()["status"],
+        "paid"
+    );
+    assert_eq!(
+        f.db.request("settings_save", mode("retail")).await.unwrap()["retail_type"],
+        cart.order_type
+    );
 }

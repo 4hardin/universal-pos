@@ -1,6 +1,5 @@
 import {withRegister} from './window.mjs';
 import {execFileSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 
 const measure=pid=>JSON.parse(execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/memory.ps1','-RegisterId',String(pid)],{encoding:'utf8',windowsHide:true}));
@@ -11,15 +10,15 @@ const summarise=samples=>{
 };
 await withRegister(async(page,root,child)=>{
   await page.waitForSelector('.welcome-box');
-  await page.evaluate(async password=>{
+  await page.evaluate(async ()=>{
     const call=(action,data={})=>window.__TAURI__.core.invoke('request',{action,data});
-    await call('setup',{username:'owner',password,display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',language:'en',decimals:2});
+    await call('setup',{business_mode:'retail',pin:'1458',display_name:'Owner',business:'Orchid Market',code:'USD',symbol:'$',language:'en',decimals:2});
     const category=await call('record_save',{kind:'category',data:{name:{en:'Coffee',ar:'قهوة'},color:'#a86342'}});
     for(let i=1;i<=120;i++){
       const data={name:{en:'Coffee '+i,ar:'قهوة '+i},sku:'C-'+i,barcode:'7490000'+i,category:category.id,prices:{USD:250+i},stock:100,track:true};
       await call('record_save',{kind:'item',data});
     }
-  },randomUUID());
+  });
   await page.reload();
   await page.waitForSelector('.workspace');
   await page.locator('.sidebar [data-act=navigate][data-key=pos]').click();
