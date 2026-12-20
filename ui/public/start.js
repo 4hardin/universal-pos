@@ -87,9 +87,11 @@ window.currentSearch = query => {
 };
 
 // Replacing translated markup must preserve the operator's unfinished input.
-// Keep values in memory for a single render, scoped to the original form.
+// Restore on the DOM update. A delayed animation frame could overwrite newer input.
 window.keepFormState = () => {
-  const forms = () => [...document.querySelectorAll('#entry form, .content form')];
+  const scope = document.querySelector('#entry, .content');
+  if (!scope) return;
+  const forms = () => [...scope.querySelectorAll('form')];
   const state = forms().map(form => ({
     kind: form.dataset.form,
     controls: [...form.elements].map(el => {
@@ -98,15 +100,20 @@ window.keepFormState = () => {
       return {name:el.name, type:el.type, value:el.value, checked:el.checked};
     })
   }));
-  requestAnimationFrame(() => forms().forEach((form,i) => {
-    if (!state[i] || form.dataset.form !== state[i].kind) return;
-    [...form.elements].forEach((node,j) => {
-      const old = state[i].controls[j];
-      if (!old || node.name !== old.name || node.type !== old.type) return;
-      if (node.type === 'checkbox' || node.type === 'radio') node.checked = old.checked;
-      else node.value = old.value;
+  const rendered = new MutationObserver(() => {
+    rendered.disconnect();
+    forms().forEach((form,i) => {
+      if (!state[i] || form.dataset.form !== state[i].kind) return;
+      [...form.elements].forEach((node,j) => {
+        const old = state[i].controls[j];
+        if (!old || node.name !== old.name || node.type !== old.type) return;
+        if (node.type === 'checkbox' || node.type === 'radio') node.checked = old.checked;
+        else node.value = old.value;
+      });
     });
-  }));
+  });
+  rendered.observe(scope,{childList:true,subtree:true});
+  requestAnimationFrame(() => rendered.disconnect());
 };
 
 window.registerListen = callback => {

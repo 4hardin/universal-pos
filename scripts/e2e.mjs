@@ -24,6 +24,10 @@ await withRegister(async(page,root)=>{
     await wait();
     await field('business_mode').selectOption('restaurant');
     await fill('business','Orchid Market');
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
+    assert.equal(await field('business').inputValue(),'Orchid Market');
+    assert.equal(await field('business_mode').inputValue(),'restaurant');
+    assert.equal(await field('preset').inputValue(),'USD');
     await submit();
     await fill('display_name','Amina');
     assert.equal(await page.locator('[name=username],[name=password]').count(),0);
