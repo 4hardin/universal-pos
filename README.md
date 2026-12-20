@@ -56,3 +56,4 @@ Dashed arrows show shared code. [`pos-core`](core/src) handles money, sales and 
 
 - [@4hardin](https://github.com/4hardin) — project owner and maintainer
 - [OpenAI Codex](https://openai.com/codex/) — AI coding assistant for implementation, testing and documentation
+- Contribution aer welcomed 
