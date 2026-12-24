@@ -7,6 +7,8 @@ A universal, customizable point-of-sale system for retail, restaurants, and smal
 
 Choose the installer for offline setup. It includes the Microsoft Edge WebView2 Runtime. The smaller standalone EXE uses the runtime already installed on your PC.
 
+[Watch the 30-second demo](docs/launch/Universal-POS-30s.mp4?raw=true) · [Full walkthrough, storyboard and editable projects](docs/launch/)
+
 ## Sign in
 
 Choose your name and enter your four-digit PIN. With one enabled account the keypad opens immediately. Five incorrect attempts lock that account for five minutes. An owner can add a sign-in photo or set a new PIN under **Users & roles**.
